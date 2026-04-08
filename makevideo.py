@@ -77,6 +77,7 @@ parser.add_argument('-tl', help='Print time lines', action="store_true", dest='t
 parser.add_argument('-so', help='Rebuild sound only', action="store_true", dest='soundOnly')
 parser.add_argument('-rm', help='Remove old output file if exists', action="store_true", dest='removeOld')
 parser.add_argument('-wb', help='Convert webm to mp4', action="store_true", dest='webm')
+parser.add_argument('-st', help='Create subtitles file', action="store_true", dest='subtitles')
 
 
 args = parser.parse_args(sys.argv[1:])
@@ -150,7 +151,7 @@ def time2srttime(t):
   s = s % 60
   h = m // 60
   m = m % 60
-  srt = "%02d:%02d:%02d,%03d" % (h, m, s, ms)
+  srt = "%02d:%02d:%2d,%03d" % (h, m, s, ms)
   return srt
 
 def cleanTemporaryFolder():
@@ -181,6 +182,8 @@ class FFText:
   scolor = None
   shadowx = 0
   shadowy = 0
+  subtitle = True
+  onscreen = True
 
 
   def __init__(self, txt):
@@ -708,7 +711,8 @@ class FFCmd(FFBase):
     vname1,aname1 = vname,aname
     for i in self.itexts:
       ftxt = self.texts[i]
-      video_filters.append(ftxt.ffmpeg_filter(self.deltat))
+      if ftxt.onscreen:
+        video_filters.append(ftxt.ffmpeg_filter(self.deltat))
     if self.fadeup or self.fadedown:
       video_filters += [f"fade=t={ftype}:alpha=1:d={self.fadet}"]
       audio_filters += [f"afade=t={ftype}:d={self.fadet}"]
@@ -1235,6 +1239,11 @@ def load_texts():
         ftxt.shadowx = int(value)
       if key == 'shy':
         ftxt.shadowy = int(value)
+      if key == 'st':
+        ftxt.subtitle = int(value) != 0
+        print(f"subtitle: {ftxt.subtitle} ======> {value}")
+      if key == 'os':
+        ftxt.onscreen = int(value) != 0
     texts.append(ftxt)
   return texts
 
@@ -1613,7 +1622,8 @@ def create_subtitles_file(ffcmds_list):
     texts = []
     for i in ffcmd.itexts:
       fftxt = ffcmd.texts[i]
-      texts.append(fftxt.text)
+      if fftxt.subtitle:
+        texts.append(fftxt.text)
     text = ' '.join(texts)
     if tcurr > 0.0:
       t0 = time2srttime(tcurr)
@@ -1637,7 +1647,8 @@ def merge_all_videos(ofile):
   for ffcmd in ffcmds_list:
     ffcmd.verify()
 #    print(ffcmd)
-  create_subtitles_file(ffcmds_list)
+  if args.subtitles:
+    create_subtitles_file(ffcmds_list)
   for ffovl in ffovls_list:
     ffovl.verify()
   for ffcmd in ffcmds_list:
@@ -1675,7 +1686,6 @@ def merge_all_videos(ofile):
     print(" ".join(ffmpeg_cmds))
   print("total fragments =", ffcmds_num, "framerate", framerate)
   print(f"Video length = {timedelta(seconds=total_deltat)}")
-
   total_deltat = 0.0
   sound_deltat = 0.0
   for ffcmd in ffcmds_list:
