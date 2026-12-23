@@ -3,6 +3,7 @@
 import os, string, os.path, sys, re, argparse, subprocess, shutil, math
 from datetime import datetime, timedelta
 from copy import deepcopy
+from mvcommon import read_datetime, datetime2timedelta, datetime2string, read_in_seconds, time2srttime
 
 defaultProjectsFolder = ""
 partPrefix = 'p'
@@ -77,7 +78,7 @@ parser.add_argument('-tl', help='Print time lines', action="store_true", dest='t
 parser.add_argument('-so', help='Rebuild sound only', action="store_true", dest='soundOnly')
 parser.add_argument('-rm', help='Remove old output file if exists', action="store_true", dest='removeOld')
 parser.add_argument('-wb', help='Convert webm to mp4', action="store_true", dest='webm')
-parser.add_argument('-st', help='Create subtitles file', action="store_true", dest='subtitles')
+parser.add_argument('-st', help='Create subtitles file', action="store_true", dest='subtitles', default=False)
 
 
 args = parser.parse_args(sys.argv[1:])
@@ -90,12 +91,15 @@ sourceFolder = os.path.join(projectFolder, args.sourceFolder)
 workingFolder = os.path.join(projectFolder, args.workingFolder)
 temporaryFolder = os.path.join(projectFolder, args.temporaryFolder)
 outputFolder = os.path.join(projectFolder, args.outputFolder)
+gimpFolder = os.path.join(projectFolder, "gimp")
 configFileName = os.path.join(projectFolder, args.projectName+'.cfg')
 textsFileName = os.path.join(projectFolder, args.projectName+'.txt')
 outputFileName = args.outputFile
+subtitlesName = ""
 
 if len(outputFileName) == 0:
   outputFileName = args.projectName + videoExt
+subtitlesName = os.path.splitext(outputFileName)[0] + srtExt
 
 def make_project():
   if not os.path.exists(projectFolder):
@@ -108,6 +112,8 @@ def make_project():
     os.makedirs(temporaryFolder)
   if not os.path.exists(outputFolder):
     os.makedirs(outputFolder)
+  if not os.path.exists(gimpFolder):
+    os.makedirs(gimpFolder)
   if not os.path.exists(imagesFolder):
     os.makedirs(imagesFolder)
   if not os.path.exists(snapshotsFolder):
@@ -122,37 +128,6 @@ def make_project():
     with open(textsFileName, "wt") as f:
       f.write("# Add texts here\n")
   print(f"Project {args.projectName} is created in {projectFolder}")
-
-def read_datetime(s):
-  try:
-    return datetime.strptime(s, "%M:%S")
-  except ValueError as e:
-    try:
-      return datetime.strptime(s, "%M:%S.%f")
-    except ValueError as e:
-      return datetime.strptime("00:00", "%M:%S") + timedelta(microseconds=float(s)*1e6)
-
-def datetime2timedelta(t):
-  return timedelta(hours=t.hour, minutes=t.minute, seconds=t.second, microseconds=t.microsecond)
-
-def read_in_seconds(s):
-  return datetime2timedelta(read_datetime(s)).total_seconds()
-
-def datetime2string(t):
-  if t.microsecond > 0:
-    return t.strftime("%M:%S.%f")
-  else:
-    return t.strftime("%M:%S")
-
-def time2srttime(t):
-  s = int(math.floor(t))
-  ms = int(math.floor((t - s) * 1000))
-  m = s // 60
-  s = s % 60
-  h = m // 60
-  m = m % 60
-  srt = "%02d:%02d:%2d,%03d" % (h, m, s, ms)
-  return srt
 
 def cleanTemporaryFolder():
   for file in filter(lambda x: os.path.splitext(x)[1] == videoExt or os.path.splitext(x)[1] == ".txt", os.listdir(temporaryFolder)):
@@ -197,7 +172,8 @@ class FFText:
     if tb < ta:
       raise ValueError(f"{self.text} time incorrect. fade {self.fadet} > fragment time {deltat}")
     ft = self.fadet
-    filter_strs = [f"drawtext=text='{self.text}'"]
+    text = re.sub(r"([:])", r"\\\1", self.text)
+    filter_strs = [f"drawtext=text='{text}'"]
     filter_strs += [f"fontcolor={self.color}"]
     if not(self.scolor is None):
       filter_strs += [f"shadowcolor={self.scolor}"]
@@ -600,6 +576,8 @@ class FFCmd(FFBase):
         if not self.createSnapshot:
           return
         ifname = tsfile
+        if not os.path.exists(self.ifname):
+          raise RuntimeError(f"file {self.ifname} not found while calculating part duration")
         cmdarr = [ffmpeg_name, '-ss', self.tstart, '-i', self.ifname, '-frames:v', '1', '-q:v', '2', '-update', 'true', tsfile]
         subprocess.run(cmdarr, cwd=projectFolder)
         print(f"create snapshot: f{' '.join(cmdarr)}")
@@ -889,7 +867,7 @@ class FFOverlay(FFBase):
     self.voutname = vovlname
 
 
-def create_ffcmds(p, iline, index, bfadet=0.0):
+def create_ffcmds(p, iline, index, bfadet=0.0, calcDur=True):
   index0 = 1
   fname = p[0]
   tcolor = False
@@ -1069,9 +1047,10 @@ def create_ffcmds(p, iline, index, bfadet=0.0):
     ffcmd3.createSnapshot = createSnapshot
     ffcmd3.snapshot_name = snapshot_name
     ffcmds.append(ffcmd3)
-  for ffcmd in ffcmds:
-    if not ffcmd.tvideo and ffcmd.create_out:
-      ffcmd.calculateDuration()
+  if calcDur:
+    for ffcmd in ffcmds:
+      if not ffcmd.tvideo and ffcmd.create_out:
+        ffcmd.calculateDuration()
   return index, ffcmds, fadet
 
 def create_ffsound(p, index):
@@ -1241,7 +1220,6 @@ def load_texts():
         ftxt.shadowy = int(value)
       if key == 'st':
         ftxt.subtitle = int(value) != 0
-        print(f"subtitle: {ftxt.subtitle} ======> {value}")
       if key == 'os':
         ftxt.onscreen = int(value) != 0
     texts.append(ftxt)
@@ -1261,7 +1239,7 @@ def apply_defines(defines, line):
     line = re.sub("{"+var+"}", val, line)
   return line
 
-def generate_ffcmds_list():
+def generate_ffcmds_list(calcDur=True):
   texts = load_texts()
   index = 0
   fadet = 0.0
@@ -1313,7 +1291,7 @@ def generate_ffcmds_list():
           ioverlay += 1
           ffovls_list.append(o)
         continue 
-      r = create_ffcmds(p, i, index, fadet)
+      r = create_ffcmds(p, i, index, fadet, calcDur)
       index, ffcmds, fadet = r[0], r[1], r[2]
       for ffcmd in ffcmds:
         if not ffcmd.tcolor:
@@ -1613,7 +1591,7 @@ def merge_part(ffcmds_list, ffovls_list, framerate, ofile):
 #ffmpeg -i input.mp4 -i subtitle.en.srt -c copy -c:s mov_text -metadata:s:s:0 language=eng ouptut_english.mp4
 def create_subtitles_file(ffcmds_list):
   tcurr = 0.0
-  strfileName = os.path.join(outputFolder, args.projectName + srtExt)
+  srtfileName = os.path.join(outputFolder, subtitlesName)
   subtitles = []
   index = 0
   for ffcmd in ffcmds_list:
@@ -1635,8 +1613,9 @@ def create_subtitles_file(ffcmds_list):
       index += 1
       subtitles.append('\n'.join([f"{index}", f"{t0} --> {t1}", text]))
   text = '\n\n'.join(subtitles)
-  with open(strfileName, 'wt') as f:
-    f.write(text)
+  if len(text) > 0:
+    with open(srtfileName, 'wt') as f:
+      f.write(text)
  
 
 def merge_all_videos(ofile):
@@ -1708,7 +1687,7 @@ def copySourceFiles(copyFolder):
   image_names = {}
   video_names = {}
   audio_names = {}
-  ffcmds_list, ffsnds_list, ffovls_list = generate_ffcmds_list()
+  ffcmds_list, ffsnds_list, ffovls_list = generate_ffcmds_list(False)
   for ffsnd in ffsnds_list:
     if len(ffsnd.fname) == 0 or ffsnd.silent:
       continue
@@ -1809,3 +1788,4 @@ if __name__ == "__main__":
     print(f"Calculation time: {datetime.now()-ts}")
   except Exception as e:
     print("error: ", e)
+
