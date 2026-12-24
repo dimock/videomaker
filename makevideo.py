@@ -79,6 +79,7 @@ parser.add_argument('-so', help='Rebuild sound only', action="store_true", dest=
 parser.add_argument('-rm', help='Remove old output file if exists', action="store_true", dest='removeOld')
 parser.add_argument('-wb', help='Convert webm to mp4', action="store_true", dest='webm')
 parser.add_argument('-st', help='Create subtitles file', action="store_true", dest='subtitles', default=False)
+parser.add_argument('-print', help='Print all commands', action="store_true", dest='printCommands', default=False)
 
 
 args = parser.parse_args(sys.argv[1:])
@@ -631,6 +632,14 @@ class FFCmd(FFBase):
       s += [f"{k}={v}"]
     return f"{self.index}: " + " ".join(s)
 
+  def to_string(self):
+    tstart = read_datetime(self.tstart)
+    dt = timedelta(seconds=self.deltat*self.frate) 
+    tend = tstart + dt
+    te = datetime2string(tend) 
+    s = f"{self.fname} ts {self.tstart} te {te} v {self.volume} r {self.frate} {self.fadeup} {self.fadedown} {self.fadet}"
+    return s
+
   def cut_video_part(self):
     cmdarr = None
     if self.tsnap and self.createSnapshot:
@@ -774,6 +783,10 @@ class FFOverlay(FFBase):
       s += [f"{k}={v}"]
     return f"{self.index}: " + " ".join(s)
 
+  def to_string(self):
+    s = f"{self.ifname} ts {self.tstart} istart {self.ioverlay_start} iend {self.ioverlay_end} r {self.frate}"
+    return s
+
   def ffmpeg_file(self):
     if self.tvideo:
       return ['-ss', self.tstart, '-i', self.ifname]
@@ -868,6 +881,7 @@ class FFOverlay(FFBase):
 
 
 def create_ffcmds(p, iline, index, bfadet=0.0, calcDur=True):
+  dts2, frates = None, None
   index0 = 1
   fname = p[0]
   tcolor = False
@@ -895,6 +909,7 @@ def create_ffcmds(p, iline, index, bfadet=0.0, calcDur=True):
   overlay_prev = False
   base = False
   ts_found,te_found = False,False
+  trs, tre = None, None
   for i in range(index0, len(p), 2):
     if i+1 > len(p)-1:
       break
@@ -913,6 +928,10 @@ def create_ffcmds(p, iline, index, bfadet=0.0, calcDur=True):
     if key == 'te':
       st1 = value
       te_found = True
+    if key == 'rs':
+      trs = timedelta(seconds=float(value))
+    if key == 're':
+      tre = timedelta(seconds=float(value))
     if key == 'ss':
       st0 = value
       tsnap = True
@@ -972,8 +991,22 @@ def create_ffcmds(p, iline, index, bfadet=0.0, calcDur=True):
     raise ValueError(f"{iline} incorrect fade time {fadet} for file {fname}")
   bfdt = timedelta(seconds=bfadet*frate)
   efdt = timedelta(seconds=fadet*frate)
+  if trs != None and bfadet > 0:
+    if timedelta(seconds=bfadet) < trs:
+      bfdt = timedelta(seconds=bfadet)
+      trs -= bfdt
+    else:
+      trs = None
+  if tre != None and fadet > 0:
+    if timedelta(seconds=fadet) < tre:
+      efdt = timedelta(seconds=fadet)
+      tre -= efdt
+    else:
+      tre = None
   first = index == 0
   createSnapshot = tsnap
+  if frate <= 1:
+    trs = tre = None
   if bfadet > 0:
     ffcmd1 = FFCmd(iline, index, ifname, tvideo)
     index += 1
@@ -1004,27 +1037,49 @@ def create_ffcmds(p, iline, index, bfadet=0.0, calcDur=True):
   if dt2.total_seconds() < 0:
     raise ValueError(f"fragment duration {dt2.total_seconds()} is incorrect for {fname} at {iline}")
   if dt2.total_seconds() > 0:
-    ffcmd2 = FFCmd(iline, index, ifname, tvideo)
-    index += 1
-    ffcmd2.frate = frate
-    ffcmd2.volume = volume
-    ffcmd2.tstart = datetime2string(t0 + bfdt)
-    ffcmd2.itexts = itexts
-    ffcmd2.tdelta =  ':'.join(str(dt2).split(':')[1:])
-    ffcmd2.deltat = dt2.total_seconds()/frate
-    ffcmd2.tvideo = tvideo
-    ffcmd2.cropw = cropw
-    ffcmd2.croph = croph
-    ffcmd2.cropx = cropx
-    ffcmd2.cropy = cropy
-    ffcmd2.crop = crop
-    ffcmd2.tcolor = tcolor
-    ffcmd2.color = color
-    ffcmd2.tsnap = tsnap
-    ffcmd2.createSnapshot = createSnapshot
-    createSnapshot = False
-    ffcmd2.snapshot_name = snapshot_name
-    ffcmds.append(ffcmd2)
+    dts2 = []
+    frates = []
+    if trs != None and dt2 > trs:
+      dt2 -= trs
+    else:
+      trs = None
+    if tre != None and dt2 > tre:
+      dt2 -= tre
+    else:
+      tre = None
+    if trs != None:
+      dts2 += [trs]
+      frates += [1]
+    if dt2.total_seconds() > 0:
+      dts2 += [dt2]
+      frates += [frate]
+    if tre != None:
+      dts2 += [tre]
+      frates += [1]
+    tt0 = t0 + bfdt
+    for dti, fratei in zip(dts2, frates):
+      ffcmd2 = FFCmd(iline, index, ifname, tvideo)
+      index += 1
+      ffcmd2.frate = fratei
+      ffcmd2.volume = volume
+      ffcmd2.tstart = datetime2string(tt0)
+      ffcmd2.itexts = itexts
+      ffcmd2.tdelta =  ':'.join(str(dti).split(':')[1:])
+      ffcmd2.deltat = dti.total_seconds()/fratei
+      ffcmd2.tvideo = tvideo
+      ffcmd2.cropw = cropw
+      ffcmd2.croph = croph
+      ffcmd2.cropx = cropx
+      ffcmd2.cropy = cropy
+      ffcmd2.crop = crop
+      ffcmd2.tcolor = tcolor
+      ffcmd2.color = color
+      ffcmd2.tsnap = tsnap
+      ffcmd2.createSnapshot = createSnapshot
+      createSnapshot = False
+      ffcmd2.snapshot_name = snapshot_name
+      ffcmds.append(ffcmd2)
+      tt0 += dti
   if fadet > 0:
     ffcmd3 = FFCmd(iline, index, ifname, tvideo)
     index += 1
@@ -1051,7 +1106,9 @@ def create_ffcmds(p, iline, index, bfadet=0.0, calcDur=True):
     for ffcmd in ffcmds:
       if not ffcmd.tvideo and ffcmd.create_out:
         ffcmd.calculateDuration()
-  return index, ffcmds, fadet
+  if bfadet > 0 or fadet > 0 or (dts2 != None and len(dts2) < 2):
+    dts2, frates = None, None
+  return index, ffcmds, fadet, dts2, frates
 
 def create_ffsound(p, index):
   ffsnd = None
@@ -1250,6 +1307,8 @@ def generate_ffcmds_list(calcDur=True):
   ffsnds_list = []
   ffovls_list = []
   defines = {}
+  dts2 = None
+  frates = None
   with open(configFileName, 'rt') as f:
     parsed = []
     lines = f.readlines()
@@ -1285,6 +1344,20 @@ def generate_ffcmds_list(calcDur=True):
         if o == -1:
           ffovl = ffovls_list[-1]
           ffovl.ioverlay_end = index
+          if dts2 and frates and ffovl.tvideo:
+            ovltstart = read_datetime(ffovl.tstart)
+            ffovlsN = len(ffovls_list)
+            for i in range(0, len(dts2)-1):
+              ffovl1 = deepcopy(ffovl)
+              ffovls_list.append(ffovl1)
+            print(len(ffovls_list))
+            for i in range(0, len(dts2)):
+              jffovl = ffovlsN-1+i
+              ffovls_list[jffovl].ioverlay_start += i
+              ffovls_list[jffovl].ioverlay_end = ffovls_list[jffovl].ioverlay_start + 1
+              ffovls_list[jffovl].frate = frates[i]
+              ffovls_list[jffovl].tstart = datetime2string(ovltstart)
+              ovltstart += dts2[i]
         elif type(o) is FFOverlay:
           o.index = len(ffovls_list)
           o.ioverlay = ioverlay
@@ -1292,7 +1365,7 @@ def generate_ffcmds_list(calcDur=True):
           ffovls_list.append(o)
         continue 
       r = create_ffcmds(p, i, index, fadet, calcDur)
-      index, ffcmds, fadet = r[0], r[1], r[2]
+      index, ffcmds, fadet, dts2, frates = r[0], r[1], r[2], r[3], r[4]
       for ffcmd in ffcmds:
         if not ffcmd.tcolor:
           ffcmd.icmd = icmd
@@ -1757,6 +1830,15 @@ def printTimelines():
     sdt = dt.strftime("%M:%S")
     print(f"{i+1}: {sdt}: {fname} {t[2]}")
 
+def printCommands():
+  ffcmds_list,_ ,ffovls_list = generate_ffcmds_list()
+  print(" -- commands")
+  for ffcmd in ffcmds_list:
+    print(ffcmd.to_string())
+  print(" -- overlays")
+  for ffovl in ffovls_list:
+    print(ffovl.to_string())
+
 def removeOldFile(fname):
   if os.path.exists(fname):
     os.remove(fname)
@@ -1785,6 +1867,8 @@ if __name__ == "__main__":
       merge_all_videos( os.path.join(outputFolder, outputFileName) )
     if args.timeLines:
       printTimelines()
+    if args.printCommands:
+      printCommands()
     print(f"Calculation time: {datetime.now()-ts}")
   except Exception as e:
     print("error: ", e)
