@@ -1145,6 +1145,7 @@ def create_ffoverlay(p, index):
   cropw,croph,cropx,cropy, ovlx,ovly,ovlw,ovlh = 0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0
   crop = False
   scale = False
+  rsre = False
   i = 1
   while i <  len(p):
     if p[i] == 'ovlend':
@@ -1153,6 +1154,10 @@ def create_ffoverlay(p, index):
       tvideo = False
       ifname = os.path.join(imagesFolder, fname)
       ffovl = FFOverlay(ifname, tvideo)
+      i += 1
+      continue
+    if p[i] == 'rsre':
+      rsre = True
       i += 1
       continue
     if i+1 > len(p)-1:
@@ -1210,6 +1215,7 @@ def create_ffoverlay(p, index):
   ffovl.ovlw = ovlw
   ffovl.ovlh = ovlh
   ffovl.scale = scale
+  ffovl.rsre = rsre
   ffovl.ioverlay_start = index
   return ffovl
  
@@ -1344,7 +1350,7 @@ def generate_ffcmds_list(calcDur=True):
         if o == -1:
           ffovl = ffovls_list[-1]
           ffovl.ioverlay_end = index
-          if dts2 and frates and ffovl.tvideo:
+          if dts2 and frates and ffovl.tvideo and ffovl.rsre:
             ovltstart = read_datetime(ffovl.tstart)
             ffovlsN = len(ffovls_list)
             for i in range(0, len(dts2)-1):
