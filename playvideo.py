@@ -1,6 +1,7 @@
 #!/usr/bin/python
 
-import os, string, os.path, sys, re, argparse, subprocess, shutil, math, vlc, time, tkinter
+import os, string, os.path, sys, re, argparse, subprocess, shutil, math, vlc, time
+from tkinter import *
 from datetime import datetime, timedelta
 
 projectsFolder = ""
@@ -13,6 +14,7 @@ parser.add_argument('-o', help='Output text file', default="fragments.txt", type
 parser.add_argument('-pn', help='Project name', default='proj1', type=str, dest='projectName')
 
 args = parser.parse_args(sys.argv[1:])
+width, height = 800, 600
 
 with open(os.path.join( os.path.split(os.path.realpath(__file__))[0], "makevideo.cfg" ), "rt") as f:
   for line in f.readlines():
@@ -25,6 +27,10 @@ with open(os.path.join( os.path.split(os.path.realpath(__file__))[0], "makevideo
       value = p[i+1].lstrip().rstrip()
       if key == "PROJECTS_FOLDER":
         projectsFolder = value
+      if key == "PLAYER_WIDTH":
+        width = int(value)
+      if key == "PLAYER_HEIGHT":
+        height = int(value)
 
 outputFile = os.path.join(projectsFolder, args.projectName, args.outputFile)
 print(projectsFolder)
@@ -39,6 +45,16 @@ canvas = None
 wnd = None
 speed = 1
 start_rec = False
+mainwnd = None
+slider = None
+sliderVar = None
+
+def restore_player():
+  state =  player.get_state()
+  if state != vlc.State.Playing and state != vlc.State.Paused:
+    player.set_media(media)
+    player.play()
+    print(state)
 
 def write_fragment(event):
   global start_rec
@@ -61,14 +77,20 @@ def forward(event):
   player.set_rate(speed)
   l = media.get_duration()
   t = player.get_time()
-  t += 60000
+  t += 30000
   if t >= l:
     t = l - 1
   p = float(t)/float(l)
   print(p)
-  if not player.is_playing(): 
-    player.set_pause(False)
+#  is_pause = not player.is_playing()
+#  if is_pause: 
+#    player.set_pause(False)
+#  if not player.is_playing():
+#    player.set_media(media)
+#    player.play()
   player.set_position(p)
+  restore_player()
+#  player.set_pause(is_pause)
 
 def backward(event):
   global speed
@@ -81,12 +103,15 @@ def backward(event):
     t = 0
   p = float(t)/float(l)
   print(p)
-  if not player.is_playing():
-    player.set_pause(False)
-  if not player.is_playing():
-    player.set_media(media)
-    player.play()
+#  is_pause = not player.is_playing()
+#  if is_pause:
+#    player.set_pause(False)
+#  if not player.is_playing():
+#    player.set_media(media)
+#    player.play()
   player.set_position(p)
+  restore_player()
+#  player.set_pause(is_pause)
 
 def speed_inc(event):
   global speed
@@ -94,6 +119,7 @@ def speed_inc(event):
   if speed > 4:
     speed = 4
   player.set_rate(speed)
+  restore_player()
 
 def speed_dec(event):
   global speed
@@ -101,6 +127,7 @@ def speed_dec(event):
   if speed < 1:
     speed = 1
   player.set_rate(speed)
+  restore_player()
 
 
 def update():
@@ -111,31 +138,53 @@ def update():
   txt = dt.strftime("%M:%S") + f" ({speed})"
   color = "blue" if not start_rec else "red"
   canvas.itemconfig(text_id, text=txt, fill=color)
+  l = media.get_duration()
+  t = player.get_time()
+  p = float(t)/float(l)
+  n = min(max(0, int(p*100)), 100)
+  sliderVar.set(n)
+  restore_player()
   wnd.after(1000, update) 
 
 def toggle_pause(event):
   pause = player.is_playing()
   player.set_pause(pause)
   print('toggle_pause')
+  restore_player()
 #  txt = "Pause" if pause else "Playing"
 #  canvas.itemconfig(text_id, text=txt)
 
+def onSlider(event):
+  global speed
+  speed = 1
+  player.set_rate(speed)
+  #print("onSlider")
+  p = sliderVar.get()/100.0
+  player.set_position(p)
+  restore_player()
 
 def playStart():
-  global text_id, media, canvas, player, wnd
-  wnd = tkinter.Tk()
-  wnd.bind('<space>', toggle_pause)
-  wnd.bind('<Right>', forward)
-  wnd.bind('<Left>', backward)
-  wnd.bind('<s>', write_fragment)
-  wnd.bind('<bracketleft>', speed_dec)
-  wnd.bind('<bracketright>', speed_inc)
+  global text_id, media, canvas, player, wnd, mainwnd, slider, sliderVar
+  mainwnd = Tk()
+
+  wnd = Frame(mainwnd)
+  mainwnd.bind('<space>', toggle_pause)
+  mainwnd.bind('<Right>', forward)
+  mainwnd.bind('<Left>', backward)
+  mainwnd.bind('<s>', write_fragment)
+  mainwnd.bind('<bracketleft>', speed_dec)
+  mainwnd.bind('<bracketright>', speed_inc)
   
-  wnd.geometry("800x600")
-  
-  
-  canvas = tkinter.Canvas(wnd, width=150, height=40, bg='#FFFFFF')
-  canvas.pack(anchor=tkinter.NE)
+  mainwnd.geometry(f"{width}x{height}")
+  wnd.pack(fill=BOTH,expand=YES)
+ 
+  sliderVar = DoubleVar()
+  slider = Scale(mainwnd, from_=0, to=100,tickinterval=10, orient=HORIZONTAL, variable=sliderVar, command=onSlider)
+  sliderVar.set(0)
+  slider.pack(fill=X)
+
+  canvas = Canvas(wnd, width=150, height=40, bg='#FFFFFF')
+  canvas.pack(anchor=NE)
   text_id  = canvas.create_text(80, 20, text="TIME", font=("Arial", 24), fill="blue")
   
   player.set_xwindow(wnd.winfo_id())
