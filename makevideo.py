@@ -3,6 +3,7 @@
 import os, string, os.path, sys, re, argparse, subprocess, shutil, math
 from datetime import datetime, timedelta
 from copy import deepcopy
+from functools import reduce
 from mvcommon import read_datetime, datetime2timedelta, datetime2string, read_in_seconds, time2srttime
 
 defaultProjectsFolder = ""
@@ -350,14 +351,14 @@ class FFSound:
     dt1 = self.deltat - dt0
     ffsnds = [None, None]
     vcenter = self.vstart + (self.vend - self.vstart) * dt0 / self.deltat
-    if dt0 > 0:
+    if dt0 > 1e-3:
       ffsnds[0] = deepcopy(self)
       ffsnds[0].tstart = self.tstart
       ffsnds[0].tend = self.tstart + dt0
       ffsnds[0].deltat = dt0
       ffsnds[0].vstart = self.vstart
       ffsnds[0].vend = vcenter
-    if dt1 > 0:
+    if dt1 > 1e-3:
       ffsnds[1] = deepcopy(self)
       ffsnds[1].tstart = self.tstart + dt0
       ffsnds[1].tend = self.tend
@@ -607,6 +608,9 @@ class FFCmd(FFBase):
       return self.part_duration / self.frate
     else:
       return self.deltat
+
+  def deltat_frate1(self):
+    return self.part_deltat() * self.frate
  
   def __repr__(self):
     s = []
@@ -637,7 +641,7 @@ class FFCmd(FFBase):
     dt = timedelta(seconds=self.deltat*self.frate) 
     tend = tstart + dt
     te = datetime2string(tend) 
-    s = f"{self.fname} ts {self.tstart} te {te} v {self.volume} r {self.frate} {self.fadeup} {self.fadedown} {self.fadet}"
+    s = f"{self.fname} ts {self.tstart} te {te} v {self.volume} r {self.frate} up {self.fadeup} down {self.fadedown} f {self.fadet} createout {self.create_out}"
     return s
 
   def cut_video_part(self):
@@ -784,7 +788,8 @@ class FFOverlay(FFBase):
     return f"{self.index}: " + " ".join(s)
 
   def to_string(self):
-    s = f"{self.ifname} ts {self.tstart} istart {self.ioverlay_start} iend {self.ioverlay_end} r {self.frate}"
+    deltat = self.deltat * self.frate
+    s = f"{self.ifname} ts {self.tstart} istart {self.ioverlay_start} iend {self.ioverlay_end} r {self.frate} blank {self.blank} dt {deltat}"
     return s
 
   def ffmpeg_file(self):
@@ -824,11 +829,11 @@ class FFOverlay(FFBase):
     ffovls = [None, None]
     tstart = read_datetime(self.tstart)
     ddt0 = timedelta(seconds=dt0*self.frate)
-    if dt0 > 0:
+    if dt0 > 1e-3:
       ffovls[0] = deepcopy(self)
       ffovls[0].deltat = dt0
       ffovls[0].tstart = self.tstart
-    if dt1 > 0:
+    if dt1 > 1e-3:
       ffovls[1] = deepcopy(self)
       ffovls[1].deltat = dt1
       ffovls[1].tstart = datetime2string(tstart + ddt0)
@@ -1350,20 +1355,29 @@ def generate_ffcmds_list(calcDur=True):
         if o == -1:
           ffovl = ffovls_list[-1]
           ffovl.ioverlay_end = index
-          if dts2 and frates and ffovl.tvideo and ffovl.rsre:
+          if ffovl.tvideo and ffovl.rsre and ffovl.ioverlay_end - ffovl.ioverlay_start > 1:
             ovltstart = read_datetime(ffovl.tstart)
             ffovlsN = len(ffovls_list)
-            for i in range(0, len(dts2)-1):
-              ffovl1 = deepcopy(ffovl)
-              ffovls_list.append(ffovl1)
-            print(len(ffovls_list))
-            for i in range(0, len(dts2)):
-              jffovl = ffovlsN-1+i
-              ffovls_list[jffovl].ioverlay_start += i
-              ffovls_list[jffovl].ioverlay_end = ffovls_list[jffovl].ioverlay_start + 1
-              ffovls_list[jffovl].frate = frates[i]
-              ffovls_list[jffovl].tstart = datetime2string(ovltstart)
-              ovltstart += dts2[i]
+            istart, istop = ffovl.ioverlay_start, ffovl.ioverlay_end
+            splitOvls = False
+            for i in range(istart, istop):
+              if ffcmds_list[i].tvideo and ffcmds_list[i].frate != ffovl.frate:
+                splitOvls = True
+                break
+            if splitOvls:
+              ovlnext = False
+              for i in range(istart, istop):
+                if not ffcmds_list[i].create_out:
+                  continue
+                if ovlnext:
+                  ffovl1 = deepcopy(ffovl)
+                  ffovls_list.append(ffovl1)
+                ffovls_list[-1].ioverlay_start = i
+                ffovls_list[-1].ioverlay_end = i + 1
+                ffovls_list[-1].frate = ffcmds_list[i].frate
+                ffovls_list[-1].tstart = datetime2string(ovltstart)
+                ovltstart += timedelta(seconds=ffcmds_list[i].deltat_frate1())
+                ovlnext = True
         elif type(o) is FFOverlay:
           o.index = len(ffovls_list)
           o.ioverlay = ioverlay
@@ -1402,13 +1416,15 @@ def generate_ffcmds_list(calcDur=True):
       total_deltat += ffcmd.part_deltat()
   for ffovl in ffovls_list:
     fadet_i = ffcmds_list[ffovl.ioverlay_start].fadet
+    if ffovl.rsre:
+      continue
     if ffovl.ioverlay_start < len(ffcmds_list) and fadet_i > 0:
       ffovl.ioverlay_start += 1
-      print(f'ffovl.tstart(0)={ffovl.tstart}')
+      #print(f'ffovl.tstart(0)={ffovl.tstart}')
       tstart = read_datetime(ffovl.tstart) + timedelta(seconds=fadet_i)
       ffovl.tstart = datetime2string(tstart)
-      print(f'fadet={fadet_i}')
-      print(f'ffovl.tstart = {ffovl.tstart}')
+      #print(f'fadet={fadet_i}')
+      #print(f'ffovl.tstart = {ffovl.tstart}')
     if ffovl.ioverlay_end > ffovl.ioverlay_start and ffovl.ioverlay_end-1 < len(ffcmds_list) and ffcmds_list[ffovl.ioverlay_end-1].fadet > 0:
       ffovl.ioverlay_end -= 1
   i = 0
@@ -1504,7 +1520,7 @@ def generate_ffcmds_list(calcDur=True):
       for i in range(0, ffovl.ioverlay_start):
         if ffcmds_list[i].create_out:
           cmds_time += ffcmds_list[i].part_deltat()
-      print(f"overlay cmd index = {ffovl.ioverlay_start}, overlays time = {ovls_time}, cmd time = {cmds_time}")
+      #print(f"overlay cmd index = {ffovl.ioverlay_start}, overlays time = {ovls_time}, cmd time = {cmds_time}")
     ovls_time += ffovl.deltat
 
 
@@ -1590,7 +1606,7 @@ def make_sound(ffsnds_list, osfile):
   if not debug_no_ffmpeg_exec:
     subprocess.run(ffmpeg_cmds, cwd=projectFolder)
   ffcmd_str =  " ".join(ffmpeg_cmds)
-  print(ffcmd_str)
+#  print(ffcmd_str)
 
 
 def merge_part(ffcmds_list, ffovls_list, framerate, ofile):
@@ -1734,14 +1750,14 @@ def merge_all_videos(ofile):
   ffmpeg_cmds = [ffmpeg_name, "-f", "concat", "-safe", "0", "-i", listFile, "-c:v", "copy", "-c:a", "aac", "-movflags", "faststart", ovfile]
   if not args.soundOnly and not debug_no_ffmpeg_exec:
     subprocess.run(ffmpeg_cmds, cwd=projectFolder)
-  print(" ".join(ffmpeg_cmds))
+#  print(" ".join(ffmpeg_cmds))
   if len(ffsnds_list) > 0:
     osfile = os.path.join(temporaryFolder, "sound_temp" + videoExt)
     make_sound(ffsnds_list, osfile)
     ffmpeg_cmds = [ffmpeg_name, "-i", ovfile, "-i", osfile, "-filter_complex", "[0:v]copy[vout];[0:a][1:a]amix=2:shortest[aout]", "-map", "[vout]", "-map", "[aout]", "-c:a", "aac", "-r", f"{framerate}", "-video_track_timescale", f"{videoTimebase}", "-movflags", "faststart", ofile]
     if not debug_no_ffmpeg_exec:
       subprocess.run(ffmpeg_cmds, cwd=projectFolder)
-    print(" ".join(ffmpeg_cmds))
+#    print(" ".join(ffmpeg_cmds))
   print("total fragments =", ffcmds_num, "framerate", framerate)
   print(f"Video length = {timedelta(seconds=total_deltat)}")
   total_deltat = 0.0
@@ -1759,7 +1775,7 @@ def merge_all_videos(ofile):
 def youtube_encode(ifile, ofile):
   ffmpeg_cmds = [ffmpeg_name, "-i", ifile, "-vf", "format=yuv420p", "-force_key_frames", "'expr:gte(t,n_forced/2)'", "-c:v", "libx264", "-crf", "18", "-bf", "2", "-c:a", "aac", "-q:a", "1", "-ac", "2", "-ar", "48000", "-use_editlist", "0", "-movflags", "+faststart", ofile]
   subprocess.run(ffmpeg_cmds, cwd=projectFolder)
-  print(" ".join(ffmpeg_cmds))
+  #print(" ".join(ffmpeg_cmds))
 
 
 def copySourceFiles(copyFolder):
@@ -1838,12 +1854,16 @@ def printTimelines():
 
 def printCommands():
   ffcmds_list,_ ,ffovls_list = generate_ffcmds_list()
+#  print('cmdsN=',len(ffcmds_list), 'ovlsN=',len(ffovls_list))
+  fragments = split_fragments(ffcmds_list, ffovls_list)
+  ffcmds_list = reduce(lambda a, b: a + b, map(lambda x: x[0], fragments))
+  ffovls_list = reduce(lambda a, b: a + b, map(lambda x: x[1], fragments))
   print(" -- commands")
-  for ffcmd in ffcmds_list:
-    print(ffcmd.to_string())
+  for i, ffcmd in enumerate(ffcmds_list):
+      print(f"{i}: {ffcmd.to_string()}")
   print(" -- overlays")
-  for ffovl in ffovls_list:
-    print(ffovl.to_string())
+  for i, ffovl in enumerate(ffovls_list):
+    print(f"{i}: {ffovl.to_string()}")
 
 def removeOldFile(fname):
   if os.path.exists(fname):
