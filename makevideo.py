@@ -488,14 +488,6 @@ class FFBase:
               self.duration = float(value)
           except ValueError:
             pass
-      elif len(list(filter(lambda x: len(x) > 1 and x[0].lstrip().rstrip() =="codec_type" and x[1].lstrip().rstrip() == "audio", strm))) > 0:
-        self.nosound = False
-        for vals in strm:
-          if len(vals) < 2:
-            continue
-          key, value = vals[0].lstrip().rstrip(), vals[1].lstrip().rstrip()
-          if key == "sample_rate":
-            self.asample_rate = int(value)
  
 class FFCmd(FFBase):
   icmd = -1
@@ -532,7 +524,7 @@ class FFCmd(FFBase):
       streams_info = p.stdout.lstrip().rstrip().split('\n')
       self.parseVideoInfo(streams_info)
     self.parseVideoPart()
-    #print(f"FFCmd.framerate = {self.framerate}")
+    print(f"FFCmd.width = {self.width}; FFCmd.height = {self.height}")
 
   def extractDuration(self, filename):
       p = subprocess.run([ffprobe_name, '-v', 'error', '-show_streams', filename], encoding='utf-8',stdout=subprocess.PIPE)
@@ -557,10 +549,43 @@ class FFCmd(FFBase):
                 break
             except ValueError:
               pass
- 
+
+  def extractDurationAndSound(self, filename):
+      p = subprocess.run([ffprobe_name, '-v', 'error', '-show_streams', filename], encoding='utf-8',stdout=subprocess.PIPE)
+      streams_info = p.stdout.lstrip().rstrip().split('\n')
+      streams = []
+      for sval in streams_info:
+        if sval == "[STREAM]":
+          streams.append([])
+          continue
+        if len(streams) > 0:
+          streams[-1].append(sval.split("="))
+      for strm in streams:
+        if len(list(filter(lambda x: len(x) > 1 and x[0].lstrip().rstrip() =="codec_type" and x[1].lstrip().rstrip() == "video", strm))) > 0:
+          for vals in strm:
+            if len(vals) < 2:
+              continue
+            key, value = vals[0].lstrip().rstrip(), vals[1].lstrip().rstrip()
+            try:
+              if key == "duration" and self.part_duration == 0:
+                self.part_duration = float(value)
+                print(f"part_duration={self.part_duration}")
+                break
+            except ValueError:
+              pass
+        elif len(list(filter(lambda x: len(x) > 1 and x[0].lstrip().rstrip() =="codec_type" and x[1].lstrip().rstrip() == "audio", strm))) > 0:
+          self.nosound = False
+#          print(self.fname, 'Audio stream:', strm)
+          for vals in strm:
+            if len(vals) < 2:
+              continue
+            key, value = vals[0].lstrip().rstrip(), vals[1].lstrip().rstrip()
+            if key == "sample_rate":
+              self.asample_rate = int(value)
+
   def parseVideoPart(self):
     if os.path.exists(self.fname) and self.tvideo:
-      self.extractDuration(self.fname)
+      self.extractDurationAndSound(self.fname)
 
 
   def calculateDuration(self):
@@ -641,7 +666,7 @@ class FFCmd(FFBase):
     dt = timedelta(seconds=self.deltat*self.frate) 
     tend = tstart + dt
     te = datetime2string(tend) 
-    s = f"{self.fname} ts {self.tstart} te {te} v {self.volume} r {self.frate} up {self.fadeup} down {self.fadedown} f {self.fadet} createout {self.create_out}"
+    s = f"{self.fname} ts {self.tstart} te {te} v {self.volume} r {self.frate} up {self.fadeup} down {self.fadedown} f {self.fadet} createout {self.create_out} w {self.width} h {self.height} color {self.tcolor} has_sound {not self.nosound}"
     return s
 
   def cut_video_part(self):
@@ -909,7 +934,7 @@ def create_ffcmds(p, iline, index, bfadet=0.0, calcDur=True):
   tsnap = False
   snapshot_name = ''
   itexts = []
-  cropw, croph, cropx, cropy = 0.0, 0.0, 0.0, 0.0
+  cropw, croph, cropx, cropy = 100.0, 100.0, 0.0, 0.0
   crop = False
   overlay_prev = False
   base = False
@@ -1080,6 +1105,7 @@ def create_ffcmds(p, iline, index, bfadet=0.0, calcDur=True):
       ffcmd2.tcolor = tcolor
       ffcmd2.color = color
       ffcmd2.tsnap = tsnap
+      ffcmd2.base = base
       ffcmd2.createSnapshot = createSnapshot
       createSnapshot = False
       ffcmd2.snapshot_name = snapshot_name
@@ -1104,6 +1130,7 @@ def create_ffcmds(p, iline, index, bfadet=0.0, calcDur=True):
     ffcmd3.tcolor = tcolor
     ffcmd3.color = color
     ffcmd3.tsnap = tsnap
+    ffcmd3.base = base
     ffcmd3.createSnapshot = createSnapshot
     ffcmd3.snapshot_name = snapshot_name
     ffcmds.append(ffcmd3)
@@ -1674,6 +1701,7 @@ def merge_part(ffcmds_list, ffovls_list, framerate, ofile):
   if not args.soundOnly and not debug_no_ffmpeg_exec:
     subprocess.run(ffmpeg_cmds, cwd=projectFolder)
   ffcmd_str =  " ".join(ffmpeg_cmds)
+  #print(ffcmd_str)
 #  print(f"{ofile} complex filter")
 #  print(f"{filters_str}")
 #  print(f"{ofile} total_deltat={total_deltat} overlay_deltat={overlay_deltat}")
