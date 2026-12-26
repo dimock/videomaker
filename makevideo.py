@@ -505,7 +505,7 @@ class FFCmd(FFBase):
   video_filters = ""
   audio_filters = ""
   itexts = []
-  texts = []
+  texts = {}
   tcolor = False
   tsnap = False
   color = ""
@@ -979,7 +979,7 @@ def create_ffcmds(p, iline, index, bfadet=0.0, calcDur=True):
     if key == 'd':
       fadedown = float(value)
     if key == 'text':
-      itexts.append(int(value))
+      itexts.append(value)
     if key == 'cropw':
       crop = True
       cropw = float(value)
@@ -1254,16 +1254,19 @@ def create_ffoverlay(p, index):
 def load_texts():
   with open(textsFileName, 'rt') as f:
     lines = f.readlines()
-  texts = []
+  texts = {}
   for line in lines:
     ltext = line.lstrip().rstrip()
     if len(ltext) == 0 or ltext[0] == '#':
       continue
-    s = re.compile(r"([\'])(.*)([\'])(.*)", re.I).search(ltext)
+    s = re.compile(r"([a-z_0-9]*)([\s]*[:]?[\s]*)([\'])(.*)([\'])(.*)", re.I).search(ltext)
     if not s:
       raise ValueError(f"error in texts file: {ltext}")
-    ftxt = FFText(s.groups()[1].lstrip().rstrip())
-    p = s.groups()[3].lstrip().rstrip().split()
+    txtId = s.groups()[0]
+    if txtId == "":
+      txtId = str(len(texts))
+    ftxt = FFText(s.groups()[3].lstrip().rstrip())
+    p = s.groups()[5].lstrip().rstrip().split()
     for i in range(0, len(p), 2):
       if i+1 > len(p)-1:
         break
@@ -1317,7 +1320,7 @@ def load_texts():
         ftxt.subtitle = int(value) != 0
       if key == 'os':
         ftxt.onscreen = int(value) != 0
-    texts.append(ftxt)
+    texts[txtId] = ftxt
   return texts
 
 def read_define(defines, line):
@@ -1715,6 +1718,7 @@ def merge_part(ffcmds_list, ffovls_list, framerate, ofile):
 def create_subtitles_file(ffcmds_list):
   tcurr = 0.0
   srtfileName = os.path.join(outputFolder, subtitlesName)
+  print (srtfileName)
   subtitles = []
   index = 0
   for ffcmd in ffcmds_list:
@@ -1903,7 +1907,7 @@ def webm2mp4(ifname, ofname):
   print(" ".join(ffmpeg_cmds))
 
 if __name__ == "__main__":
-  try:
+#  try:
     ts = datetime.now()
     if args.webm:
       webm2mp4(args.inputFile, args.outputFile)
@@ -1924,6 +1928,6 @@ if __name__ == "__main__":
     if args.printCommands:
       printCommands()
     print(f"Calculation time: {datetime.now()-ts}")
-  except Exception as e:
-    print("error: ", e)
+#  except Exception as e:
+#    print("error: ", e)
 

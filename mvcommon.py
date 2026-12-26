@@ -1,6 +1,7 @@
 #!/usr/bin/python
 
 from datetime import datetime, timedelta
+from math import floor
 
 def read_datetime(s):
   try:
@@ -24,8 +25,8 @@ def datetime2string(t):
     return t.strftime("%M:%S")
 
 def time2srttime(t):
-  s = int(math.floor(t))
-  ms = int(math.floor((t - s) * 1000))
+  s = int(floor(t))
+  ms = int(floor((t - s) * 1000))
   m = s // 60
   s = s % 60
   h = m // 60
